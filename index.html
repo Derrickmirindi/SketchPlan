@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SketchPlan · house drawings read, graded for detail, coached and built in 3D</title>
+  <meta name="description" content="Draw a house or drop a drawing. SketchPlan segments chimney, clouds, door, roof, wall and window with YOLO11s-seg, grades the detail of every part from B0 to B2, ghost-draws the next detail to add, and builds a 3D house textured with the drawing itself, all in your browser.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css?v=1">
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
+  <script type="importmap">
+  { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+  </script>
+</head>
+<body>
+  <div class="bg3d" id="bg3d" aria-hidden="true"></div>
+
+  <header class="spread">
+    <div class="wrap">
+      <div class="grid">
+        <div class="band">
+          <p class="kicker center" style="grid-column:1 / 13">Derrick Mirindi Research prototype</p>
+          <p class="kicker center" style="grid-column:1 / 13">House-drawing segmentation · detail grading · drawing coach · sketch-to-3D · on-device AI</p>
+        </div>
+        <div class="band"><h1 class="masthead center" style="grid-column:1 / 13">SketchPlan</h1></div>
+        <div class="band">
+          <p class="lede" style="grid-column:1 / 8">Draw a house on the pad or drop a drawing. SketchPlan <b>finds the chimney, clouds,
+            door, roof, wall and windows</b>, measures how much <b>detail</b> each part carries and grades it from
+            <b>B0</b> to <b>B2</b>, shows the evidence it used, <b>ghost-draws the next detail</b> worth adding, and
+            <b>builds the drawing into a 3D house</b> whose facade is made of the child's own strokes.</p>
+          <div class="note" style="grid-column:8 / 13">
+            <p class="kicker">What the grade means</p>
+            <p>B0–B2 counts the detail types drawn in a part: a door with a handle and panels is B2, a plain door shape is B0.
+              It describes the drawing, not the artist. It is not a test of talent, development or wellbeing.</p>
+            <p class="status" id="modelStatus">Loading the segmentation model (41 MB, once)…</p>
+            <div class="bar thin"><div id="modelFill"></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- 01 · drawing -->
+    <section class="spread">
+      <div class="wrap">
+        <div class="grid">
+          <div class="band">
+            <div class="shead center" style="grid-column:1 / 4"><span class="numeral">01</span><h2>Drawing</h2></div>
+            <div style="grid-column:4 / 13">
+              <div class="tabs" role="tablist">
+                <button class="tab active" data-tab="pad">Sketch pad</button>
+                <button class="tab" data-tab="file">Upload</button>
+                <button class="tab" data-tab="cam">Camera</button>
+              </div>
+              <div class="panel active" id="panel-pad">
+                <div class="padbar">
+                  <div class="tools" id="tools">
+                    <button class="tool active" data-tool="pencil" title="Pencil"><i style="background:#4a4a4a"></i>Pencil</button>
+                    <button class="tool" data-tool="pen" title="Felt-tip"><i style="background:#111"></i>Felt-tip</button>
+                    <button class="tool" data-tool="red" title="Red crayon"><i style="background:#d7263d"></i></button>
+                    <button class="tool" data-tool="blue" title="Blue crayon"><i style="background:#2e86de"></i></button>
+                    <button class="tool" data-tool="yellow" title="Yellow crayon"><i style="background:#f7c600"></i></button>
+                    <button class="tool" data-tool="green" title="Green crayon"><i style="background:#2e9e5b"></i></button>
+                    <button class="tool" data-tool="brown" title="Brown crayon"><i style="background:#8b5a2b"></i></button>
+                    <button class="tool" data-tool="eraser" title="Eraser"><i class="er"></i>Eraser</button>
+                  </div>
+                  <label class="inline">Size <input type="range" id="padSize" min="0.5" max="3" step="0.1" value="1"></label>
+                </div>
+                <div class="padwrap">
+                  <canvas id="pad" width="960" height="720"></canvas>
+                  <canvas id="padGhost" width="960" height="720"></canvas>
+                </div>
+                <div class="row">
+                  <button class="btn primary" id="padRead">Read my drawing</button>
+                  <button class="btn" id="padUndo">Undo</button>
+                  <button class="btn" id="padClear">Clear</button>
+                  <label class="chk"><input type="checkbox" id="live" checked> Live reading after every stroke</label>
+                  <label class="chk"><input type="checkbox" id="padHints" checked> Ghost hints on the pad</label>
+                </div>
+              </div>
+              <div class="panel" id="panel-file">
+                <label class="drop" id="drop">
+                  <input type="file" id="fileInput" accept="image/*" hidden>
+                  <span>Drop a house drawing here or <u>browse</u> · JPG or PNG, a scan or a phone photo</span>
+                </label>
+              </div>
+              <div class="panel" id="panel-cam">
+                <video id="camVideo" playsinline muted></video>
+                <div class="row"><button class="btn" id="camStart">Start camera</button><button class="btn primary" id="camSnap" disabled>Capture and read</button></div>
+              </div>
+              <div class="row">
+                <span class="hint" style="margin:0">Try a drawing:</span>
+                <button class="btn sample" data-src="assets/sample_1.jpg">Pencil and crayon</button>
+                <button class="btn sample" data-src="assets/sample_2.jpg">Bold crayon</button>
+                <button class="btn sample" data-src="assets/sample_3.jpg">Pencil outline</button>
+                <button class="btn sample" data-src="assets/sample_4.jpg">Detailed line art</button>
+              </div>
+              <div class="fields">
+                <label><span>Detection confidence</span><input type="number" id="conf" value="0.25" min="0.05" max="0.95" step="0.05"></label>
+                <label><span>Grading confidence</span><input type="number" id="confGrade" value="0.35" min="0.05" max="0.95" step="0.05"></label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02 · reading -->
+    <section class="spread hidden" id="secRead">
+      <div class="wrap">
+        <div class="grid">
+          <div class="band">
+            <div class="shead center" style="grid-column:1 / 4"><span class="numeral">02</span><h2>Reading</h2></div>
+            <div style="grid-column:4 / 13">
+              <div class="kpis" id="kpis"></div>
+              <div class="chips" id="chips"></div>
+              <div class="stage" id="stage"><canvas id="view"></canvas><div class="tip hidden" id="tip"></div></div>
+              <div class="row dl">
+                <label class="chk"><input type="checkbox" id="showMasks" checked> Masks</label>
+                <label class="chk"><input type="checkbox" id="showHints" checked> Ghost hints for the next detail</label>
+                <button class="btn" id="toPad">Add details on the sketch pad</button>
+                <button class="btn" id="dlPng">Download annotated PNG</button>
+                <button class="btn" id="dlJson">Download JSON</button>
+              </div>
+              <p class="status" id="readStatus"></p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03 · details -->
+    <section class="spread hidden" id="secDetail">
+      <div class="wrap">
+        <div class="grid">
+          <div class="band">
+            <div class="shead center" style="grid-column:1 / 4"><span class="numeral">03</span><h2>Detail grades</h2></div>
+            <div style="grid-column:4 / 13">
+              <div class="ladder" id="ladder"></div>
+              <div id="coach"></div>
+              <div class="cards" id="cards"></div>
+              <p class="hint">Evidence: the part's own outline in green, ink in black, detected lines in red, closed cells (panels, panes,
+                tiles, bricks) in blue, handles, frames, caps, bands and gutters in orange. Parts listed in the exclusion rule
+                (for example the windows inside a wall) are greyed out before the search.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 · 3D -->
+    <section class="spread hidden" id="sec3d">
+      <div class="wrap">
+        <div class="grid">
+          <div class="band">
+            <div class="shead center" style="grid-column:1 / 4"><span class="numeral">04</span><h2>Sketch to 3D</h2></div>
+            <div style="grid-column:4 / 13">
+              <p class="hint">Every part is extruded from its own outline and wrapped in the drawing: the walls get depth, the roof becomes a
+                prism, the chimney sits behind the ridge, doors and windows stand out, clouds drift in. Drag to turn, scroll to zoom.</p>
+              <div class="view3d" id="view3d"></div>
+              <div class="row dl">
+                <button class="btn" id="replay">Build again</button>
+                <button class="btn" id="night">Night: light the windows</button>
+                <label class="chk"><input type="checkbox" id="spin" checked> Turn slowly</label>
+                <button class="btn" id="dlGlb">Download GLB</button>
+                <button class="btn" id="dl3dPng">Download picture</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 05 · method -->
+    <section class="spread">
+      <div class="wrap">
+        <div class="grid">
+          <div class="band">
+            <div class="shead center" style="grid-column:1 / 4"><span class="numeral">05</span><h2>Method</h2></div>
+            <div style="grid-column:4 / 9">
+              <ol class="steps">
+                <li><b>Segmentation</b>: YOLO11s-seg (10.1 M parameters) finds six classes as instance masks, in ONNX on WebGPU with a WASM
+                  fallback. It was selected over YOLOv8s-seg, YOLOv9c-seg and YOLO26s-seg on validation mask mAP@50-95.</li>
+                <li><b>Canonical view</b>: each part is cropped with 10 % padding and resized so its short side is 160 px, so a detail is judged
+                  the same way in a tiny window and a large wall.</li>
+                <li><b>Ink</b>: strokes are pixels clearly darker or clearly more saturated than their neighbourhood, so pencil, felt-tip and
+                  crayon on paper or on a coloured fill all count, while flat colouring does not.</li>
+                <li><b>Detail detectors</b>: closed cells, small marks, inset outlines, regular line runs and bands, with the part's outline
+                  rim and the parts inside it excluded. Grade = B min(number of detail types found, 2).</li>
+                <li><b>Coach</b>: the first missing detail type of each part is explained and drawn as a dashed ghost where it belongs.</li>
+                <li><b>Sketch to 3D</b>: marching-squares outlines of the masks are extruded with three.js; the drawing is mapped onto the front
+                  faces at the exact pixels where each part was drawn.</li>
+              </ol>
+            </div>
+            <div style="grid-column:9 / 13">
+              <table class="gtable">
+                <tr><th>Part</th><th>B1 detail</th><th>B2 adds</th></tr>
+                <tr><td>Door</td><td>handle</td><td>inset panels</td></tr>
+                <tr><td>Window</td><td>outer frame</td><td>pane divisions</td></tr>
+                <tr><td>Wall</td><td>brick courses</td><td>base course</td></tr>
+                <tr><td>Roof</td><td>tile pattern</td><td>gutter</td></tr>
+                <tr><td>Chimney</td><td>cap</td><td>masonry pattern</td></tr>
+                <tr><td>Clouds</td><td colspan="2">not graded</td></tr>
+              </table>
+              <p class="hint">Either detail type counts for B1; both give B2. Parts with a short side below 12 px are too small to judge.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="spread">
+    <div class="wrap">
+      <div class="grid">
+        <div class="band">
+          <p class="foot" style="grid-column:1 / 5"><span class="kicker">Privacy</span>Drawings are processed on your device.
+            Nothing is uploaded or stored, except the model, which your browser caches.</p>
+          <p class="foot" style="grid-column:5 / 9"><span class="kicker">Model</span>YOLO11s-seg trained on House-Parts v6, fold 5 (Roboflow, CC BY 4.0),
+            re-split 70/15/15 by source drawing. Test split: mask mAP@50 0.881, mask mAP@50-95 0.617, box mAP@50 0.890. The sample drawings are test images from that dataset.</p>
+          <p class="foot" style="grid-column:9 / 13"><span class="kicker">Disclaimer</span>A research prototype for describing drawings.
+            The grades count drawn details only and must not be used to assess a child's ability, development or wellbeing.</p>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/grid.js?v=1"></script>
+  <script type="module" src="js/app.js?v=1"></script>
+</body>
+</html>
